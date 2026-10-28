@@ -1,0 +1,45 @@
+name: vigilar
+
+# Corre de lunes a viernes a las 22:30 UTC (19:30 de Uruguay), después del cierre de Nueva York.
+# Clona el repositorio privado `inversiones`, corre el vigía de gatillos y guarda el estado allí.
+on:
+  schedule:
+    - cron: '30 22 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      resumen:
+        description: 'Mandar el resumen aunque no sea lunes'
+        type: boolean
+        default: false
+
+concurrency:
+  group: vigilar
+  cancel-in-progress: false
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: matias-bermudez/inversiones
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Vigilar gatillos
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 -I herramientas/vigilar_gatillos.py ${{ inputs.resumen == true && '--resumen' || '' }}
+      - name: Guardar estado de alertas en el repositorio privado
+        run: |
+          git config user.name "vigilar-bot"
+          git config user.email "vigilar-bot@users.noreply.github.com"
+          git add portafolio/estado_alertas.json
+          if ! git diff --cached --quiet; then
+            git commit -m "estado de alertas $(date -u +%F)"
+            git push
+          fi
