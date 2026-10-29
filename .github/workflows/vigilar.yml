@@ -1,10 +1,12 @@
 name: vigilar
 
-# Corre de lunes a viernes a las 22:30 UTC (19:30 de Uruguay), después del cierre de Nueva York.
+# Corre de lunes a viernes a las 22:13 UTC (19:13 de Uruguay), después del cierre de Nueva York.
+# El minuto está fuera de :00 y :30 porque GitHub demora más los cron programados en esos horarios
+# (el 28-oct-2026 corrió 3 h 24 min tarde). El script atribuye al día anterior cualquier corrida anterior a las 06:00 UY.
 # Clona el repositorio privado `inversiones`, corre el vigía de gatillos y guarda el estado allí.
 on:
   schedule:
-    - cron: '30 22 * * 1-5'
+    - cron: '13 22 * * 1-5'
   workflow_dispatch:
     inputs:
       resumen:
@@ -15,6 +17,9 @@ on:
 concurrency:
   group: vigilar
   cancel-in-progress: false
+
+permissions:
+  contents: write   # solo para el commit de "actividad" de este repositorio (ver último paso)
 
 jobs:
   vigilar:
@@ -42,4 +47,22 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "estado de alertas $(date -u +%F)"
             git push
+          fi
+      # GitHub desactiva los cron de un repositorio público tras 60 días sin commits. Los commits del vigía van al
+      # repositorio privado, así que cada 40 días se actualiza acá un archivo de fecha para mantener el cron vivo.
+      - name: Mantener activo el cron de este repositorio
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          ultimo=$(gh api "repos/$REPO/commits/${{ github.ref_name }}" --jq '.commit.committer.date')
+          dias=$(( ( $(date -u +%s) - $(date -u -d "$ultimo" +%s) ) / 86400 ))
+          echo "último commit hace $dias días"
+          if [ "$dias" -ge 40 ]; then
+            sha=$(gh api "repos/$REPO/contents/ultima_actividad.txt" --jq .sha 2>/dev/null || true)
+            gh api -X PUT "repos/$REPO/contents/ultima_actividad.txt" \
+              -f message="actividad automática $(date -u +%F)" \
+              -f content="$(date -u +%FT%TZ | base64)" ${sha:+-f sha="$sha"} > /dev/null
+            echo "commit de actividad hecho"
           fi
